@@ -105,6 +105,14 @@ GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
 DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "gpt-4o")
 
+# ── GitHub Copilot SDK ─────────────────────────────────────
+COPILOT_GITHUB_TOKEN = os.getenv("COPILOT_GITHUB_TOKEN", "")
+# BYOK: Use own API keys instead of GitHub auth
+COPILOT_BYOK_PROVIDER = os.getenv("COPILOT_BYOK_PROVIDER", "openai")  # openai | anthropic
+COPILOT_BYOK_BASE_URL = os.getenv("COPILOT_BYOK_BASE_URL", "")  # e.g. https://api.openai.com/v1
+COPILOT_BYOK_API_KEY = os.getenv("COPILOT_BYOK_API_KEY", "")  # Falls back to OPENAI_API_KEY
+COPILOT_DEFAULT_MODEL = os.getenv("COPILOT_DEFAULT_MODEL", "gpt-4o")
+
 # ── Langfuse ───────────────────────────────────────────────
 LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
 LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")

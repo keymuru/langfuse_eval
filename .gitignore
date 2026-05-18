@@ -47,3 +47,4 @@ frontend/build/
 *.seed
 coverage/
 .nyc_output/
+langfuse/

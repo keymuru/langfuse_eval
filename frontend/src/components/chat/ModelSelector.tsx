@@ -6,9 +6,8 @@ interface ModelSelectorProps {
 }
 
 const PROVIDERS: Record<string, string[]> = {
-  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
+  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini", "o4-mini"],
   anthropic: ["claude-sonnet-4-20250514", "claude-haiku-4-20250414", "claude-opus-4-20250514"],
-  google: ["gemini-2.0-flash", "gemini-2.5-pro", "gemini-2.5-flash"],
 };
 
 export function ModelSelector({

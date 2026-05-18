@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "@copilotkit/react-ui/styles.css";
 
 :root {
   --bg-primary: #0f172a;

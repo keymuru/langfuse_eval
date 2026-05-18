@@ -2,13 +2,16 @@
 Evaluation run engine — executes agents on datasets and records results.
 """
 
+import asyncio
 import time
 import logging
 from django.utils import timezone
 
+from langfuse import observe
+
 from .models import EvalRun, EvalRunItem, EvalDatasetItem
 from .evaluators import run_evaluators
-from chat.llm_providers import get_provider, ModelConfig
+from chat.copilot_service import create_chat_session, stream_session_response
 from agents.registry import get_agent
 from tracing.langfuse_client import get_langfuse, flush_langfuse
 
@@ -20,32 +23,29 @@ def execute_eval_run(run: EvalRun, evaluator_names: list[str] | None = None):
     Execute an evaluation run: iterate over dataset items, invoke the agent,
     score outputs, and record results. Creates a Langfuse experiment.
     """
+    # Run the async evaluation in an event loop
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(
+            _async_execute_eval_run(run, evaluator_names)
+        )
+    finally:
+        loop.close()
+
+
+@observe(name="eval_run")
+async def _async_execute_eval_run(run: EvalRun, evaluator_names: list[str] | None = None):
+    """Async implementation of eval run execution."""
     langfuse = get_langfuse()
 
-    # Update run status
     run.status = "running"
     dataset_items = list(run.dataset.items.all())
     run.total_items = len(dataset_items)
     run.save()
 
-    # Create Langfuse dataset/experiment if possible
-    langfuse_dataset = None
-    if langfuse and run.dataset.langfuse_dataset_id:
-        try:
-            langfuse_dataset = langfuse.get_dataset(run.dataset.langfuse_dataset_id)
-        except Exception as e:
-            logger.warning("Could not fetch Langfuse dataset: %s", e)
-
     # Get agent config
     agent = get_agent(run.agent_id) or {}
     system_prompt = agent.get("system_prompt", "You are a helpful AI assistant.")
-
-    config = ModelConfig(
-        provider=run.provider,
-        model=run.model,
-        temperature=run.temperature,
-        system_prompt=system_prompt,
-    )
 
     total_latency = 0
     total_score_sum = 0
@@ -53,11 +53,12 @@ def execute_eval_run(run: EvalRun, evaluator_names: list[str] | None = None):
 
     for idx, item in enumerate(dataset_items):
         try:
-            result = _execute_single_item(
+            result = await _execute_single_item(
                 item=item,
                 run=run,
-                config=config,
+                model=run.model,
                 system_prompt=system_prompt,
+                agent_id=run.agent_id,
                 evaluator_names=evaluator_names,
                 langfuse=langfuse,
             )
@@ -94,74 +95,70 @@ def execute_eval_run(run: EvalRun, evaluator_names: list[str] | None = None):
     return run
 
 
-def _execute_single_item(
+@observe(name="eval_item", as_type="generation")
+async def _execute_single_item(
     item: EvalDatasetItem,
     run: EvalRun,
-    config: ModelConfig,
+    model: str,
     system_prompt: str,
+    agent_id: str,
     evaluator_names: list[str] | None,
     langfuse,
 ) -> EvalRunItem:
-    """Execute a single eval item — call the LLM and score the output."""
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": item.input},
-    ]
-
+    """Execute a single eval item — call LLM via Copilot SDK and score the output."""
     # Create Langfuse trace for this eval item
     trace = None
-    generation = None
     if langfuse:
         try:
             trace = langfuse.trace(
-                name=f"eval-{run.agent_id}",
+                name=f"eval-{agent_id}",
                 input=item.input,
                 metadata={
                     "eval_run_id": str(run.id),
                     "eval_run_name": run.name,
                     "dataset_id": str(run.dataset_id),
                     "dataset_item_id": str(item.id),
-                    "agent_id": run.agent_id,
-                    "provider": run.provider,
-                    "model": run.model,
+                    "agent_id": agent_id,
+                    "model": model,
                     "prompt_version": run.prompt_version,
                     "code_version": run.code_version,
                 },
-                tags=["eval", run.agent_id, run.model],
-            )
-            generation = trace.generation(
-                name="eval-llm-call",
-                model=run.model,
-                input=messages,
-                metadata={"temperature": config.temperature},
+                tags=["eval", agent_id, model],
             )
         except Exception:
             pass
 
-    # Call LLM
+    # Call LLM via Copilot SDK
     start = time.time()
-    provider = get_provider(config.provider)
-    response = provider.complete(messages, config)
-    latency_ms = (time.time() - start) * 1000
+    session = await create_chat_session(
+        model=model,
+        system_prompt=system_prompt,
+        agent_id=agent_id,
+    )
 
-    # End generation in Langfuse
-    if generation:
+    full_response = ""
+    try:
+        async for event in stream_session_response(session, item.input):
+            if event["type"] == "text_delta":
+                full_response += event.get("content", "")
+            elif event["type"] == "done":
+                full_response = event.get("full_response", full_response)
+                break
+            elif event["type"] == "error":
+                raise RuntimeError(event["error"])
+    finally:
         try:
-            generation.end(
-                output=response.content,
-                usage={
-                    "input": response.tokens_input,
-                    "output": response.tokens_output,
-                },
-            )
+            session.destroy()
         except Exception:
             pass
+
+    latency_ms = (time.time() - start) * 1000
 
     # Run evaluators
     scores = run_evaluators(
         input_text=item.input,
         expected=item.expected_output,
-        actual=response.content,
+        actual=full_response,
         evaluator_names=evaluator_names,
     )
 
@@ -177,10 +174,8 @@ def _execute_single_item(
                 )
             except Exception:
                 pass
-
-    if trace:
         try:
-            trace.update(output=response.content[:500])
+            trace.update(output=full_response[:500])
         except Exception:
             pass
 
@@ -190,12 +185,10 @@ def _execute_single_item(
         dataset_item=item,
         input=item.input,
         expected_output=item.expected_output,
-        actual_output=response.content,
+        actual_output=full_response,
         trace_id=trace.id if trace else "",
         scores=scores,
         latency_ms=latency_ms,
-        cost=response.cost,
-        tokens_used=response.tokens_input + response.tokens_output,
     )
 
     return run_item

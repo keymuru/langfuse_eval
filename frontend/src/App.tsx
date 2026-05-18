@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { BrowserRouter, Routes, Route, Link, useLocation } from "react-router-dom";
-import { CopilotKit } from "@copilotkit/react-core";
 import { MessageSquare, BarChart3, ExternalLink } from "lucide-react";
 import { ChatPanel } from "./components/chat/ChatPanel";
 import { AgentSelector } from "./components/chat/AgentSelector";
@@ -108,16 +107,14 @@ function ChatPage() {
 
 export default function App() {
   return (
-    <CopilotKit runtimeUrl={`${API_BASE}/api/copilotkit`}>
-      <BrowserRouter>
-        <div className="h-screen flex flex-col">
-          <Navigation />
-          <Routes>
-            <Route path="/" element={<ChatPage />} />
-            <Route path="/eval" element={<EvalDashboard />} />
-          </Routes>
-        </div>
-      </BrowserRouter>
-    </CopilotKit>
+    <BrowserRouter>
+      <div className="h-screen flex flex-col">
+        <Navigation />
+        <Routes>
+          <Route path="/" element={<ChatPage />} />
+          <Route path="/eval" element={<EvalDashboard />} />
+        </Routes>
+      </div>
+    </BrowserRouter>
   );
 }

@@ -1,16 +1,17 @@
 import json
 import time
 import logging
+import asyncio
 
 from django.http import StreamingHttpResponse, JsonResponse
 from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, action
 from rest_framework.response import Response
+from asgiref.sync import sync_to_async
 
 from .models import Conversation, Message, ToolCall
 from .serializers import ConversationSerializer, MessageSerializer
-from .llm_providers import get_provider, ModelConfig, LLMStreamChunk
-from .tools import execute_tool, get_tools_for_openai
+from .copilot_service import create_chat_session, stream_session_response, shutdown_client
 from agents.registry import get_agent
 from tracing.langfuse_client import get_langfuse, flush_langfuse
 
@@ -47,58 +48,40 @@ def list_agents(request):
     return Response(agents)
 
 
-@api_view(["GET"])
-def stream_chat(request):
+async def stream_chat(request):
     """
-    SSE streaming chat endpoint.
+    Async SSE streaming chat endpoint using GitHub Copilot SDK.
     Query params: message, conversation_id, agent_id, provider, model, temperature
     """
     message = request.GET.get("message", "")
     conversation_id = request.GET.get("conversation_id")
     agent_id = request.GET.get("agent_id", "general_chat")
-    provider_name = request.GET.get("provider", "openai")
     model_name = request.GET.get("model", "gpt-4o")
-    temperature = float(request.GET.get("temperature", "0.7"))
 
     if not message or not conversation_id:
         return JsonResponse({"error": "message and conversation_id required"}, status=400)
 
     try:
-        conversation = Conversation.objects.get(id=conversation_id)
+        conversation = await sync_to_async(Conversation.objects.get)(id=conversation_id)
     except Conversation.DoesNotExist:
         return JsonResponse({"error": "Conversation not found"}, status=404)
 
     # Save user message
-    user_msg = Message.objects.create(
+    await sync_to_async(Message.objects.create)(
         conversation=conversation, role="user", content=message
     )
 
-    # Build message history
-    history = list(
-        conversation.messages.values_list("role", "content").order_by("created_at")
-    )
-    chat_messages = []
-
-    # Get agent and system prompt
+    # Get agent system prompt
     agent = get_agent(agent_id)
-    system_prompt = agent.get("system_prompt", "You are a helpful AI assistant.") if agent else "You are a helpful AI assistant."
-    chat_messages.append({"role": "system", "content": system_prompt})
-
-    for role, content in history:
-        if role in ("user", "assistant"):
-            chat_messages.append({"role": role, "content": content})
-
-    config = ModelConfig(
-        provider=provider_name,
-        model=model_name,
-        temperature=temperature,
-        system_prompt=system_prompt,
+    system_prompt = (
+        agent.get("system_prompt", "You are a helpful AI assistant.")
+        if agent
+        else "You are a helpful AI assistant."
     )
 
-    def event_stream():
+    async def event_stream():
         langfuse = get_langfuse()
         trace = None
-        generation = None
         start_time = time.time()
         full_response = ""
 
@@ -110,58 +93,80 @@ def stream_chat(request):
                     input=message,
                     metadata={
                         "agent_id": agent_id,
-                        "provider": provider_name,
                         "model": model_name,
                         "conversation_id": str(conversation_id),
                     },
                     session_id=str(conversation_id),
                 )
-                generation = trace.generation(
-                    name="llm-response",
-                    model=model_name,
-                    input=chat_messages,
-                    metadata={"provider": provider_name, "temperature": temperature},
-                )
             except Exception as e:
                 logger.warning("Failed to create Langfuse trace: %s", e)
 
+        session = None
         try:
-            provider = get_provider(provider_name)
+            # Create Copilot session
+            session = await create_chat_session(
+                model=model_name,
+                system_prompt=system_prompt,
+                agent_id=agent_id,
+            )
 
-            for chunk in provider.stream(chat_messages, config):
-                if chunk.content:
-                    full_response += chunk.content
-                    data = json.dumps({"type": "text_delta", "content": chunk.content})
+            # Stream response
+            async for event in stream_session_response(session, message):
+                if event["type"] == "text_delta":
+                    full_response += event.get("content", "")
+                    data = json.dumps({"type": "text_delta", "content": event["content"]})
                     yield f"data: {data}\n\n"
 
-                if chunk.is_done:
+                elif event["type"] == "tool_call":
+                    data = json.dumps({
+                        "type": "tool_call",
+                        "tool_name": event.get("tool_name", ""),
+                    })
+                    yield f"data: {data}\n\n"
+
+                elif event["type"] == "error":
+                    data = json.dumps({"type": "error", "error": event["error"]})
+                    yield f"data: {data}\n\n"
+                    return
+
+                elif event["type"] == "done":
+                    full_response = event.get("full_response", full_response)
                     break
 
         except Exception as e:
-            logger.exception("Streaming error")
+            logger.exception("Copilot session error")
             data = json.dumps({"type": "error", "error": str(e)})
             yield f"data: {data}\n\n"
             return
+        finally:
+            if session:
+                try:
+                    session.destroy()
+                except Exception:
+                    pass
 
         # Calculate metrics
         latency_ms = (time.time() - start_time) * 1000
 
         # Save assistant message
-        assistant_msg = Message.objects.create(
+        assistant_msg = await sync_to_async(Message.objects.create)(
             conversation=conversation,
             role="assistant",
             content=full_response,
             agent_id=agent_id,
             model_name=model_name,
-            provider=provider_name,
+            provider="copilot-sdk",
             trace_id=trace.id if trace else "",
             latency_ms=latency_ms,
         )
 
-        # Update conversation title from first user message
-        if conversation.messages.filter(role="user").count() == 1:
+        # Update conversation title
+        msg_count = await sync_to_async(
+            conversation.messages.filter(role="user").count
+        )()
+        if msg_count == 1:
             conversation.title = message[:50]
-            conversation.save(update_fields=["title"])
+            await sync_to_async(conversation.save)(update_fields=["title"])
 
         # Send metadata
         meta = {
@@ -175,20 +180,13 @@ def stream_chat(request):
         yield f"data: {json.dumps(meta)}\n\n"
 
         # Finalize Langfuse
-        if generation:
-            try:
-                generation.end(output=full_response)
-            except Exception:
-                pass
         if trace:
             try:
                 trace.update(output=full_response[:500])
             except Exception:
                 pass
-
         flush_langfuse()
 
-        # Done
         yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
