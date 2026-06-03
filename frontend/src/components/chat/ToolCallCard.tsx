@@ -1,4 +1,11 @@
-import { ChevronDown, ChevronUp, Wrench, CheckCircle, AlertCircle, Loader2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Wrench,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
+} from "lucide-react";
 import { useState } from "react";
 import type { ToolCall } from "../../types/chat";
 
@@ -9,38 +16,62 @@ interface ToolCallCardProps {
 export function ToolCallCard({ toolCall }: ToolCallCardProps) {
   const [expanded, setExpanded] = useState(false);
 
-  const statusIcon = {
-    pending: <Loader2 size={12} className="animate-spin text-[var(--text-secondary)]" />,
-    running: <Loader2 size={12} className="animate-spin text-[var(--accent)]" />,
-    completed: <CheckCircle size={12} className="text-[var(--success)]" />,
-    error: <AlertCircle size={12} className="text-[var(--error)]" />,
+  const statusConfig = {
+    pending: {
+      icon: <Loader2 size={12} className="animate-spin text-[var(--text-secondary)]" />,
+      label: "Pending",
+      color: "text-[var(--text-secondary)]",
+    },
+    running: {
+      icon: <Loader2 size={12} className="animate-spin text-[var(--accent)]" />,
+      label: "Running",
+      color: "text-[var(--accent)]",
+    },
+    completed: {
+      icon: <CheckCircle size={12} className="text-[var(--success)]" />,
+      label: "Done",
+      color: "text-[var(--success)]",
+    },
+    error: {
+      icon: <AlertCircle size={12} className="text-[var(--error)]" />,
+      label: "Error",
+      color: "text-[var(--error)]",
+    },
   }[toolCall.status];
 
   return (
-    <div className="bg-[var(--bg-primary)] rounded-lg border border-[var(--border)] text-xs">
+    <div className="rounded-[var(--radius-md)] border border-[var(--border)] overflow-hidden text-xs animate-fade-in">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center gap-2 px-3 py-2 hover:bg-[var(--bg-tertiary)] rounded-lg transition"
+        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 hover:bg-[var(--bg-hover)] transition-colors duration-150"
       >
-        <Wrench size={12} className="text-[var(--accent)]" />
-        <span className="font-mono">{toolCall.name}</span>
-        {statusIcon}
-        <span className="ml-auto">
-          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        <Wrench size={13} className="text-[var(--accent)]" />
+        <span className="font-medium text-[var(--text-primary)]" style={{ fontFamily: "var(--font-mono)" }}>{toolCall.name}</span>
+        <span className={`flex items-center gap-1 ${statusConfig.color}`}>
+          {statusConfig.icon}
+          <span className="text-[10px]">{statusConfig.label}</span>
+        </span>
+        <span className="ml-auto text-[var(--text-tertiary)]">
+          {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </span>
       </button>
+
       {expanded && (
-        <div className="px-3 pb-2 space-y-1">
+        <div className="px-3.5 pb-3 space-y-2 border-t border-[var(--border)] pt-2.5 animate-fade-in">
           <div>
-            <span className="text-[var(--text-secondary)]">Args:</span>
-            <pre className="mt-0.5 bg-[var(--bg-secondary)] rounded p-2 overflow-x-auto">
+            <span className="text-[0.7rem] uppercase tracking-[0.06em] text-[var(--text-tertiary)] font-semibold">
+              Arguments
+            </span>
+            <pre className="mt-1 bg-[var(--bg-secondary)] rounded-[var(--radius-sm)] p-3 overflow-x-auto text-[var(--text-secondary)] border border-[var(--border)]" style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem" }}>
               {JSON.stringify(toolCall.arguments, null, 2)}
             </pre>
           </div>
           {toolCall.result && (
             <div>
-              <span className="text-[var(--text-secondary)]">Result:</span>
-              <pre className="mt-0.5 bg-[var(--bg-secondary)] rounded p-2 overflow-x-auto max-h-32">
+              <span className="text-[0.7rem] uppercase tracking-[0.06em] text-[var(--text-tertiary)] font-semibold">
+                Result
+              </span>
+              <pre className="mt-1 bg-[var(--bg-secondary)] rounded-[var(--radius-sm)] p-3 overflow-x-auto max-h-40 text-[var(--text-secondary)] border border-[var(--border)]" style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem" }}>
                 {toolCall.result}
               </pre>
             </div>

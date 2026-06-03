@@ -9,8 +9,9 @@ export function useChat(conversationId: string | null, agentId: string, modelCon
   const eventSourceRef = useRef<EventSource | null>(null);
 
   const sendMessage = useCallback(
-    async (content: string) => {
-      if (!conversationId || !content.trim() || isStreaming) return;
+    async (content: string, overrideConversationId?: string) => {
+      const targetConversationId = overrideConversationId || conversationId;
+      if (!targetConversationId || !content.trim() || isStreaming) return;
 
       const userMsg: Message = {
         id: crypto.randomUUID(),
@@ -33,7 +34,7 @@ export function useChat(conversationId: string | null, agentId: string, modelCon
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      const es = streamChat(content, conversationId, agentId, modelConfig);
+      const es = streamChat(content, targetConversationId, agentId, modelConfig);
       eventSourceRef.current = es;
 
       es.onmessage = (event) => {

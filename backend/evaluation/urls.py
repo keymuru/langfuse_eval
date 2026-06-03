@@ -11,4 +11,6 @@ urlpatterns = [
     path("compare/", views.compare_eval_runs, name="compare-runs"),
     path("rerun/", views.rerun_eval_traces, name="rerun-traces"),
     path("regression/", views.regression_check, name="regression-check"),
+    path("experiment/", views.run_experiment_from_langfuse, name="run-experiment"),
+    path("webhook/experiment/", views.langfuse_webhook_experiment, name="langfuse-webhook-experiment"),
 ]

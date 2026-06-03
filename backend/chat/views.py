@@ -82,33 +82,52 @@ async def stream_chat(request):
     async def event_stream():
         langfuse = get_langfuse()
         trace = None
+        generation = None
         start_time = time.time()
         full_response = ""
 
-        # Create Langfuse trace
+        # Create Langfuse trace (root observation)
         if langfuse:
             try:
-                trace = langfuse.trace(
+                trace = langfuse.start_observation(
                     name=f"chat-{agent_id}",
+                    as_type="span",
                     input=message,
                     metadata={
                         "agent_id": agent_id,
                         "model": model_name,
                         "conversation_id": str(conversation_id),
                     },
-                    session_id=str(conversation_id),
                 )
             except Exception as e:
                 logger.warning("Failed to create Langfuse trace: %s", e)
 
         session = None
         try:
-            # Create Copilot session
+            # Create Copilot session (with nested span)
+            session_span = None
+            if trace:
+                session_span = trace.start_observation(name="create_session", as_type="span", input={"model": model_name, "agent": agent_id})
+
             session = await create_chat_session(
                 model=model_name,
                 system_prompt=system_prompt,
                 agent_id=agent_id,
             )
+
+            if session_span:
+                session_span.update(output={"status": "created"})
+                session_span.end()
+
+            # Create generation for streaming response
+            if trace:
+                generation = trace.start_observation(
+                    name="copilot_stream",
+                    as_type="generation",
+                    model=model_name,
+                    input=message,
+                    metadata={"agent_id": agent_id},
+                )
 
             # Stream response
             async for event in stream_session_response(session, message):
@@ -118,6 +137,15 @@ async def stream_chat(request):
                     yield f"data: {data}\n\n"
 
                 elif event["type"] == "tool_call":
+                    # Log tool call as nested span
+                    if trace:
+                        tool_span = trace.start_observation(
+                            name=f"tool:{event.get('tool_name', 'unknown')}",
+                            as_type="span",
+                            input={"tool_name": event.get("tool_name")},
+                        )
+                        tool_span.end()
+
                     data = json.dumps({
                         "type": "tool_call",
                         "tool_name": event.get("tool_name", ""),
@@ -125,6 +153,9 @@ async def stream_chat(request):
                     yield f"data: {data}\n\n"
 
                 elif event["type"] == "error":
+                    if generation:
+                        generation.update(output=full_response, level="ERROR", status_message=event["error"])
+                        generation.end()
                     data = json.dumps({"type": "error", "error": event["error"]})
                     yield f"data: {data}\n\n"
                     return
@@ -132,6 +163,11 @@ async def stream_chat(request):
                 elif event["type"] == "done":
                     full_response = event.get("full_response", full_response)
                     break
+
+            # End generation successfully
+            if generation:
+                generation.update(output=full_response)
+                generation.end()
 
         except Exception as e:
             logger.exception("Copilot session error")
@@ -141,7 +177,7 @@ async def stream_chat(request):
         finally:
             if session:
                 try:
-                    session.destroy()
+                    await session.destroy()
                 except Exception:
                     pass
 
@@ -156,7 +192,7 @@ async def stream_chat(request):
             agent_id=agent_id,
             model_name=model_name,
             provider="copilot-sdk",
-            trace_id=trace.id if trace else "",
+            trace_id=trace.trace_id if trace else "",
             latency_ms=latency_ms,
         )
 
@@ -172,17 +208,18 @@ async def stream_chat(request):
         meta = {
             "type": "metadata",
             "metadata": {
-                "trace_id": trace.id if trace else "",
+                "trace_id": trace.trace_id if trace else "",
                 "latency_ms": round(latency_ms, 1),
                 "message_id": str(assistant_msg.id),
             },
         }
         yield f"data: {json.dumps(meta)}\n\n"
 
-        # Finalize Langfuse
+        # End and flush Langfuse trace
         if trace:
             try:
                 trace.update(output=full_response[:500])
+                trace.end()
             except Exception:
                 pass
         flush_langfuse()

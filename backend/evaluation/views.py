@@ -17,7 +17,7 @@ from .serializers import (
     EvalRunSerializer,
     EvalRunItemSerializer,
 )
-from .engine import execute_eval_run
+from .engine import execute_eval_run, run_langfuse_experiment, run_sdk_experiment
 from .comparison import compare_runs, detect_regressions
 from .rerun import rerun_traces
 
@@ -207,3 +207,124 @@ def regression_check(request):
 
     result = detect_regressions(baseline_id, candidate_id, threshold)
     return Response(result)
+
+
+@api_view(["POST"])
+def run_experiment_from_langfuse(request):
+    """
+    Run experiment using the Langfuse SDK experiment runner.
+
+    Request body:
+    {
+        "dataset_name": "my-dataset",
+        "run_name": "experiment-v1",      # optional — SDK auto-generates if omitted
+        "agent_id": "general_chat",
+        "model": "gpt-4.1",
+        "evaluators": ["contains", "length"]  # optional
+    }
+    """
+    data = request.data
+    dataset_name = data.get("dataset_name")
+    run_name = data.get("run_name")
+    agent_id = data.get("agent_id", "general_chat")
+    model = data.get("model", "gpt-4.1")
+    evaluator_names = data.get("evaluators")
+
+    if not dataset_name:
+        return Response({"error": "dataset_name required"}, status=400)
+
+    def run_in_background():
+        try:
+            run_sdk_experiment(
+                dataset_name=dataset_name,
+                run_name=run_name,
+                agent_id=agent_id,
+                model=model,
+                evaluator_names=evaluator_names,
+            )
+        except Exception as e:
+            logger.exception("Langfuse SDK experiment failed: %s", e)
+
+    thread = threading.Thread(target=run_in_background, daemon=True)
+    thread.start()
+
+    return Response({
+        "status": "started",
+        "dataset_name": dataset_name,
+        "run_name": run_name,
+        "message": "Experiment running via SDK. Check Langfuse Datasets → Runs for results.",
+    }, status=status.HTTP_202_ACCEPTED)
+
+
+@api_view(["POST"])
+def langfuse_webhook_experiment(request):
+    """
+    Webhook endpoint for Langfuse UI "Custom Experiment" trigger.
+
+    Configure this URL in Langfuse:
+      Datasets → your dataset → Start Experiment → ⚡ Custom Experiment
+      URL: http://<your-backend>:8000/api/eval/webhook/experiment/
+
+    Langfuse sends:
+    {
+        "projectId": "...",
+        "datasetId": "...",
+        "datasetName": "...",
+        "payload": "{\"agent_id\": \"general_chat\", \"model\": \"gpt-4.1\"}"
+    }
+
+    The payload field is the custom config JSON string you set in the Langfuse UI.
+    """
+    data = request.data
+    dataset_name = data.get("datasetName")
+    dataset_id = data.get("datasetId")
+    project_id = data.get("projectId")
+
+    if not dataset_name:
+        return Response({"error": "datasetName required"}, status=400)
+
+    # Parse the custom config payload
+    payload = data.get("payload", "{}")
+    if isinstance(payload, str):
+        try:
+            config = json.loads(payload) if payload else {}
+        except json.JSONDecodeError:
+            config = {}
+    else:
+        config = payload if isinstance(payload, dict) else {}
+
+    agent_id = config.get("agent_id", "general_chat")
+    model = config.get("model", "gpt-4.1")
+    run_name = config.get("run_name")
+    evaluator_names = config.get("evaluators")
+
+    logger.info(
+        "Langfuse UI webhook trigger: dataset=%s, agent=%s, model=%s, project=%s",
+        dataset_name, agent_id, model, project_id,
+    )
+
+    def run_in_background():
+        try:
+            run_sdk_experiment(
+                dataset_name=dataset_name,
+                run_name=run_name,
+                agent_id=agent_id,
+                model=model,
+                evaluator_names=evaluator_names,
+            )
+        except Exception as e:
+            logger.exception(
+                "Langfuse webhook experiment failed (dataset=%s): %s",
+                dataset_name, e,
+            )
+
+    thread = threading.Thread(target=run_in_background, daemon=True)
+    thread.start()
+
+    return Response({
+        "status": "started",
+        "dataset_name": dataset_name,
+        "dataset_id": dataset_id,
+        "agent_id": agent_id,
+        "model": model,
+    }, status=status.HTTP_200_OK)

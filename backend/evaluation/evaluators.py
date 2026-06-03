@@ -3,7 +3,8 @@ Evaluation scoring functions (evaluators).
 """
 
 import logging
-from chat.llm_providers import get_provider, ModelConfig
+
+from chat.copilot_service import create_chat_session, stream_session_response
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +14,7 @@ class BaseEvaluator:
 
     name: str = "base"
 
-    def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
+    async def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
         raise NotImplementedError
 
 
@@ -22,7 +23,7 @@ class ExactMatchEvaluator(BaseEvaluator):
 
     name = "exact_match"
 
-    def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
+    async def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
         if not expected:
             return 0.0
         return 1.0 if actual.strip().lower() == expected.strip().lower() else 0.0
@@ -33,7 +34,7 @@ class ContainsEvaluator(BaseEvaluator):
 
     name = "contains"
 
-    def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
+    async def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
         if not expected:
             return 0.0
         keywords = [k.strip() for k in expected.split(",") if k.strip()]
@@ -48,7 +49,7 @@ class LengthEvaluator(BaseEvaluator):
 
     name = "length"
 
-    def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
+    async def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
         min_len = kwargs.get("min_length", 50)
         max_len = kwargs.get("max_length", 2000)
         length = len(actual)
@@ -60,15 +61,14 @@ class LengthEvaluator(BaseEvaluator):
 
 
 class LLMJudgeEvaluator(BaseEvaluator):
-    """Use an LLM to score the output quality."""
+    """Use an LLM (via Copilot SDK) to score the output quality."""
 
     name = "llm_judge"
 
-    def __init__(self, provider: str = "openai", model: str = "gpt-4o-mini"):
-        self.provider_name = provider
+    def __init__(self, model: str = "gpt-4o-mini"):
         self.model = model
 
-    def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
+    async def score(self, input_text: str, expected: str, actual: str, **kwargs) -> float:
         rubric = kwargs.get("rubric", "accuracy, relevance, and helpfulness")
 
         judge_prompt = f"""You are an expert evaluator. Score the AI assistant's response on a scale of 0.0 to 1.0.
@@ -84,17 +84,28 @@ AI response: {actual}
 Respond with ONLY a number between 0.0 and 1.0, nothing else."""
 
         try:
-            provider = get_provider(self.provider_name)
-            config = ModelConfig(
-                provider=self.provider_name,
+            session = await create_chat_session(
                 model=self.model,
-                temperature=0.0,
-                max_tokens=10,
+                system_prompt="You are a precise scoring judge. Output only a decimal number.",
+                agent_id="llm_judge",
             )
-            response = provider.complete(
-                [{"role": "user", "content": judge_prompt}], config
-            )
-            score_str = response.content.strip()
+
+            full_response = ""
+            try:
+                async for event in stream_session_response(session, judge_prompt):
+                    if event["type"] == "text_delta":
+                        full_response += event.get("content", "")
+                    elif event["type"] in ("done", "error"):
+                        if event["type"] == "done":
+                            full_response = event.get("full_response", full_response)
+                        break
+            finally:
+                try:
+                    session.destroy()
+                except Exception:
+                    pass
+
+            score_str = full_response.strip()
             return max(0.0, min(1.0, float(score_str)))
         except Exception as e:
             logger.warning("LLM Judge evaluation failed: %s", e)
@@ -115,7 +126,7 @@ def get_evaluator(name: str) -> BaseEvaluator | None:
     return EVALUATORS.get(name)
 
 
-def run_evaluators(
+async def run_evaluators(
     input_text: str, expected: str, actual: str, evaluator_names: list[str] | None = None, **kwargs
 ) -> dict[str, float]:
     """Run multiple evaluators and return a dict of scores."""
@@ -127,7 +138,7 @@ def run_evaluators(
         evaluator = get_evaluator(name)
         if evaluator:
             try:
-                scores[name] = evaluator.score(input_text, expected, actual, **kwargs)
+                scores[name] = await evaluator.score(input_text, expected, actual, **kwargs)
             except Exception as e:
                 logger.warning("Evaluator %s failed: %s", name, e)
                 scores[name] = 0.0

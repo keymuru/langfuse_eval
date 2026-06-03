@@ -1,3 +1,5 @@
+import { ChevronDown } from "lucide-react";
+
 interface ModelSelectorProps {
   provider: string;
   model: string;
@@ -6,8 +8,8 @@ interface ModelSelectorProps {
 }
 
 const PROVIDERS: Record<string, string[]> = {
-  openai: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini", "o4-mini"],
-  anthropic: ["claude-sonnet-4-20250514", "claude-haiku-4-20250414", "claude-opus-4-20250514"],
+  anthropic: ["claude-sonnet-4.6", "claude-opus-4.6", "claude-sonnet-4.5", "claude-opus-4.5", "claude-haiku-4.5"],
+  openai: ["gpt-5.4", "gpt-5.2", "gpt-5-mini", "gpt-4.1"],
 };
 
 export function ModelSelector({
@@ -20,36 +22,44 @@ export function ModelSelector({
 
   return (
     <div className="space-y-2">
-      <label className="text-xs text-[var(--text-secondary)] uppercase tracking-wider font-medium px-3">
+      <label className="text-[0.7rem] font-semibold uppercase tracking-[0.1em] text-[var(--text-tertiary)] px-2.5 block">
         Model
       </label>
-      <div className="px-3 space-y-2">
-        <select
-          value={provider}
-          onChange={(e) => {
-            onProviderChange(e.target.value);
-            const newModels = PROVIDERS[e.target.value] ?? [];
-            if (newModels.length > 0) onModelChange(newModels[0]);
-          }}
-          className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-sm rounded-lg px-3 py-1.5 outline-none border border-[var(--border)]"
-        >
-          {Object.keys(PROVIDERS).map((p) => (
-            <option key={p} value={p}>
-              {p.charAt(0).toUpperCase() + p.slice(1)}
-            </option>
-          ))}
-        </select>
-        <select
-          value={model}
-          onChange={(e) => onModelChange(e.target.value)}
-          className="w-full bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-sm rounded-lg px-3 py-1.5 outline-none border border-[var(--border)]"
-        >
-          {models.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
+      <div className="space-y-2">
+        <div className="relative">
+          <select
+            value={provider}
+            onChange={(e) => {
+              onProviderChange(e.target.value);
+              const newModels = PROVIDERS[e.target.value] ?? [];
+              if (newModels.length > 0) onModelChange(newModels[0]);
+            }}
+            className="w-full appearance-none bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[0.855rem] rounded-[var(--radius-sm)] px-3 py-2.5 outline-none border border-[var(--border)] hover:border-[var(--border-hover)] focus:border-[var(--accent)] transition-colors duration-150 cursor-pointer"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            {Object.keys(PROVIDERS).map((p) => (
+              <option key={p} value={p}>
+                {p.charAt(0).toUpperCase() + p.slice(1)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] pointer-events-none" />
+        </div>
+        <div className="relative">
+          <select
+            value={model}
+            onChange={(e) => onModelChange(e.target.value)}
+            className="w-full appearance-none bg-[var(--bg-tertiary)] text-[var(--text-primary)] text-[0.855rem] rounded-[var(--radius-sm)] px-3 py-2.5 outline-none border border-[var(--border)] hover:border-[var(--border-hover)] focus:border-[var(--accent)] transition-colors duration-150 cursor-pointer"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] pointer-events-none" />
+        </div>
       </div>
     </div>
   );

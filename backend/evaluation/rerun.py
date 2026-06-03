@@ -39,8 +39,8 @@ def rerun_traces(
 
     for trace_id in trace_ids:
         try:
-            trace = langfuse.fetch_trace(trace_id)
-            trace_data = trace.data if hasattr(trace, "data") else trace
+            trace = langfuse.api.trace.get(trace_id)
+            trace_data = trace
 
             input_text = ""
             expected_output = ""

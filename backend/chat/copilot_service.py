@@ -8,8 +8,7 @@ import logging
 from typing import AsyncGenerator
 
 from django.conf import settings
-from langfuse import observe
-from copilot import CopilotClient, ProviderConfig
+from copilot import CopilotClient
 from copilot.session import (
     CopilotSession,
     PermissionHandler,
@@ -22,44 +21,44 @@ from .copilot_tools import ALL_TOOLS
 
 logger = logging.getLogger(__name__)
 
-# Module-level client singleton
 _client: CopilotClient | None = None
-_client_lock = asyncio.Lock()
+_client_loop: asyncio.AbstractEventLoop | None = None
+_lock: asyncio.Lock | None = None
 
 
-def _build_provider_config() -> ProviderConfig | None:
-    """Build BYOK provider config from settings."""
-    api_key = settings.COPILOT_BYOK_API_KEY or settings.OPENAI_API_KEY
-    if not api_key:
-        return None
-
-    provider_type = settings.COPILOT_BYOK_PROVIDER or "openai"
-    config: ProviderConfig = {"type": provider_type, "api_key": api_key}
-
-    if settings.COPILOT_BYOK_BASE_URL:
-        config["base_url"] = settings.COPILOT_BYOK_BASE_URL
-
-    return config
+def _get_lock() -> asyncio.Lock:
+    """Get or create a lock bound to the current event loop."""
+    global _lock, _client, _client_loop
+    current_loop = asyncio.get_running_loop()
+    if _lock is None or _client_loop is not current_loop:
+        _lock = asyncio.Lock()
+        _client = None
+        _client_loop = current_loop
+    return _lock
 
 
 async def get_client() -> CopilotClient:
-    """Get or create the singleton CopilotClient."""
-    global _client
-    async with _client_lock:
+    """Get or create the singleton CopilotClient for the current event loop."""
+    global _client, _client_loop
+    lock = _get_lock()
+    async with lock:
         if _client is None:
             _client = CopilotClient()
             await _client.__aenter__()
+            _client_loop = asyncio.get_running_loop()
             logger.info("CopilotClient started")
         return _client
 
 
 async def shutdown_client():
     """Shutdown the CopilotClient (call on app shutdown)."""
-    global _client
-    async with _client_lock:
+    global _client, _client_loop
+    lock = _get_lock()
+    async with lock:
         if _client is not None:
             await _client.__aexit__(None, None, None)
             _client = None
+            _client_loop = None
             logger.info("CopilotClient stopped")
 
 
@@ -82,7 +81,6 @@ def get_system_prompt(agent_id: str, fallback: str) -> str:
     return fallback
 
 
-@observe(name="create_chat_session", as_type="span")
 async def create_chat_session(
     model: str | None = None,
     system_prompt: str | None = None,
@@ -102,14 +100,10 @@ async def create_chat_session(
         "tools": ALL_TOOLS,
     }
 
-    # Auth: prefer GitHub token, fall back to BYOK
+    # Auth: use GitHub token
     token = github_token or settings.COPILOT_GITHUB_TOKEN
     if token:
         kwargs["github_token"] = token
-    else:
-        provider_config = _build_provider_config()
-        if provider_config:
-            kwargs["provider"] = provider_config
 
     # System prompt
     kwargs["system_message"] = SystemMessageReplaceConfig(
@@ -120,7 +114,6 @@ async def create_chat_session(
     return session
 
 
-@observe(name="copilot_stream", as_type="generation")
 async def stream_session_response(
     session: CopilotSession,
     message: str,

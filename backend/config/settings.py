@@ -12,7 +12,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-dev-key-change-me")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() in ("true", "1", "yes")
-ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,django-proxy").split(",")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -98,20 +98,9 @@ REST_FRAMEWORK = {
     ],
 }
 
-# ── LLM Providers ──────────────────────────────────────────
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
-DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
-DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "gpt-4o")
-
 # ── GitHub Copilot SDK ─────────────────────────────────────
 COPILOT_GITHUB_TOKEN = os.getenv("COPILOT_GITHUB_TOKEN", "")
-# BYOK: Use own API keys instead of GitHub auth
-COPILOT_BYOK_PROVIDER = os.getenv("COPILOT_BYOK_PROVIDER", "openai")  # openai | anthropic
-COPILOT_BYOK_BASE_URL = os.getenv("COPILOT_BYOK_BASE_URL", "")  # e.g. https://api.openai.com/v1
-COPILOT_BYOK_API_KEY = os.getenv("COPILOT_BYOK_API_KEY", "")  # Falls back to OPENAI_API_KEY
-COPILOT_DEFAULT_MODEL = os.getenv("COPILOT_DEFAULT_MODEL", "gpt-4o")
+COPILOT_DEFAULT_MODEL = os.getenv("COPILOT_DEFAULT_MODEL", "gpt-4.1")
 
 # ── Langfuse ───────────────────────────────────────────────
 LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
